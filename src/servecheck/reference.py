@@ -32,20 +32,25 @@ class Reference:
 
     @classmethod
     def load(cls, path: str | Path) -> Reference:
-        p = Path(path).with_suffix("")
-        meta = json.loads(p.with_suffix(".json").read_text(encoding="utf-8"))
-        arrays = np.load(p.with_suffix(".npz"))
+        p = _stem(path)
+        meta = json.loads(Path(f"{p}.json").read_text(encoding="utf-8"))
+        arrays = np.load(f"{p}.npz")
         texts, labels = meta.pop("texts"), meta.pop("labels")
         return cls(texts, labels, arrays["vectors"], arrays["tokens"], meta)
 
     def save(self, path: str | Path) -> None:
-        p = Path(path).with_suffix("")
+        p = _stem(path)
         p.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(
-            p.with_suffix(".npz"), vectors=self.vectors.astype(np.float32), tokens=self.tokens
-        )
+        np.savez_compressed(f"{p}.npz", vectors=self.vectors.astype(np.float32), tokens=self.tokens)
         doc = dict(self.meta, texts=self.texts, labels=self.labels)
-        p.with_suffix(".json").write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+        Path(f"{p}.json").write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def _stem(path: str | Path) -> Path:
+    """`refs/x` or `refs/x.npz` / `refs/x.json` -> `refs/x`. Only those two suffixes are stripped, so a
+    name with a dot in it (`qwen3-emb-0.6b`) is kept whole."""
+    p = Path(path)
+    return p.with_suffix("") if p.suffix in (".npz", ".json") else p
 
 
 def build(

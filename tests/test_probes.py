@@ -267,3 +267,17 @@ def test_limits_runs_and_keeps_server_alive():
         assert any(c["status"] >= 500 or c["status"] == 422 for c in res["cases"])
     finally:
         srv.stop()
+
+
+def test_reference_roundtrip_keeps_dotted_names(tmp_path):
+    import numpy as np
+
+    from servecheck.reference import Reference
+
+    ref = Reference(["a", "b"], ["x", "y"], np.ones((2, 4), dtype=np.float32), np.array([3, 4]), {"m": 1})
+    for given in ("qwen3-emb-0.6b", "qwen3-emb-0.6b.npz", "qwen3-emb-0.6b.json"):
+        ref.save(tmp_path / given)
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["qwen3-emb-0.6b.json", "qwen3-emb-0.6b.npz"]
+        back = Reference.load(tmp_path / given)
+        assert back.texts == ref.texts and back.meta == {"m": 1}
+        np.testing.assert_array_equal(back.vectors, ref.vectors)
