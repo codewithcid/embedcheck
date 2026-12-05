@@ -256,8 +256,10 @@ def test_soak_does_not_report_memory_given_back_when_idle():
 def test_soak_does_not_report_warmup_that_levels_off():
     # Memory grows for the first 600 requests and then stays put: a cache filling up. The old
     # check (overall slope only) reported this as a leak. 1400 requests put the end of the growth
-    # well before the middle of the run, where the last-half slope starts.
-    res = _soak({"warmup"}, requests=1400)
+    # well before the middle of the run, where the last-half slope starts. The probe's own warm-up
+    # window is off so that all of the growth is measured (with it, about half would be skipped
+    # and the overall slope would only sometimes clear t > 5).
+    res = _soak({"warmup"}, requests=1400, warmup_fraction=0.0)
     g = res["memory_growth"]["process"]
     assert g["fitted_growth_bytes"] > 32 * 2**20 and g["slope_t"] > 5
     assert g["late_slope_t"] < 3

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import ctypes
 import threading
 import time
 
@@ -34,6 +35,18 @@ FAULTS = ("cls", "pad-leak", "race", "trunc-32", "no-norm", "leak", "decay", "ho
 DECAY_AFTER = 300
 WARMUP_REQUESTS = 600
 HOARD_IDLE_S = 1.0
+
+
+def _trim_heap() -> None:
+    """Give freed heap memory back to the OS.
+
+    glibc keeps freed blocks of this size in the process heap, so without this the memory would
+    stay resident on Linux. Windows' heap returns it on free; elsewhere this does nothing.
+    """
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
 
 
 def create_app(model_id: str, faults: set[str], device: str = "cpu"):
@@ -62,6 +75,7 @@ def create_app(model_id: str, faults: set[str], device: str = "cpu"):
                 time.sleep(HOARD_IDLE_S / 4)
                 if hoarded and time.monotonic() - last_request[0] > HOARD_IDLE_S:
                     hoarded.clear()
+                    _trim_heap()
 
         threading.Thread(target=trimmer, daemon=True).start()
 
