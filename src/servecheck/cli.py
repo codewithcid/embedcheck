@@ -71,6 +71,7 @@ async def _soak(a) -> dict:
             concurrency=a.concurrency,
             max_batch=a.max_batch,
             memory=memory,
+            idle_s=a.idle_s,
             seed=a.seed,
         )
 
@@ -133,6 +134,12 @@ def main(argv: list[str] | None = None) -> None:
     so.add_argument("--docker", help="container name whose memory to sample")
     so.add_argument("--pid", type=int, help="server process id whose memory (with children) to sample")
     so.add_argument("--gpu", action="store_true", help="sample total GPU memory with nvidia-smi")
+    so.add_argument(
+        "--idle-s",
+        type=float,
+        default=60.0,
+        help="keep sampling memory this long after the load stops, to see if it is given back (0 to skip)",
+    )
     so.add_argument("--seed", type=int, default=0)
 
     li = sub.add_parser("limits", help="edge-of-contract inputs (run only against servers you operate)")

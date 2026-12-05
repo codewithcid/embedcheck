@@ -218,7 +218,7 @@ def _soak(faults: set[str], **kw):
                 concurrency=8,
                 max_batch=4,
                 checkpoints=10,
-                **kw,
+                **{"idle_s": 3.0, **kw},
             )
 
     try:
@@ -238,7 +238,29 @@ def test_soak_catches_leak():
     g = res["memory_growth"]["process"]
     # 256 KiB retained per request = 250 MiB per 1k requests (sentinel requests leak too).
     assert g["bytes_per_1k_requests"] > 200 * 2**20
+    assert g["late_slope_t"] > 3  # still rising at the end
+    assert g["retained_bytes"] > 100 * 2**20  # and not given back when idle
     assert res["verdict"] == "LEAK?"
+
+
+def test_soak_does_not_report_memory_given_back_when_idle():
+    # Same growth under load as `leak`, but released after 1 s without requests: allocator
+    # behaviour (TEI trims pages like this), not a leak.
+    res = _soak({"hoard"}, requests=800)
+    g = res["memory_growth"]["process"]
+    assert g["bytes_per_1k_requests"] > 200 * 2**20 and g["slope_t"] > 5
+    assert g["retained_bytes"] < 32 * 2**20
+    assert res["verdict"] == "PASS", g
+
+
+def test_soak_does_not_report_warmup_that_levels_off():
+    # Memory grows for the first 600 requests and then stays put: a cache filling up. The old
+    # check (overall slope only) reported this as a leak.
+    res = _soak({"warmup"}, requests=1000)
+    g = res["memory_growth"]["process"]
+    assert g["fitted_growth_bytes"] > 32 * 2**20 and g["slope_t"] > 5
+    assert g["late_slope_t"] < 3
+    assert res["verdict"] == "PASS", g
 
 
 def test_soak_catches_decay_under_sustained_load():

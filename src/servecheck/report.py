@@ -104,6 +104,16 @@ def soak(res: dict) -> str:
             f"(max {_mib(g['max_bytes'])}), "
             f"{_mib(g['bytes_per_1k_requests'])} per 1k requests, slope t={g['slope_t']:.1f}"
         )
+        if g.get("late_slope_t") is not None:
+            lines.append(
+                f"    last half: {_mib(g['late_bytes_per_1k_requests'])} per 1k requests, "
+                f"t={g['late_slope_t']:.1f}"
+            )
+        if g.get("idle_bytes") is not None:
+            lines.append(
+                f"    after {res['settings'].get('idle_s', 0):.0f}s idle: {_mib(g['idle_bytes'])} "
+                f"({_mib(g['retained_bytes'])} kept of the growth)"
+            )
     lines.append(
         "latency p50/p99 by window: "
         + "  ".join(f"{w['p50_s'] * 1000:.0f}/{w['p99_s'] * 1000:.0f}ms" for w in res["latency_windows"])

@@ -13,6 +13,10 @@ and TEI ``/embed`` APIs. Faults model bugs real servers have had:
 - ``leak``:      keep 256 KiB per request forever (a request-scoped object that is never released)
 - ``decay``:     after 300 requests, return all-zero vectors with HTTP 200 (state corrupted under
                  sustained load)
+- ``hoard``:     keep 256 KiB per request while busy and release it all after 1 s without requests
+                 (an allocator that holds pages under load and trims them when idle; not a leak)
+- ``warmup``:    keep 256 KiB per request for the first 600 requests only (a cache filling up and
+                 then staying full; not a leak)
 
 Run: ``python -m servecheck.faultserver MODEL --fault pad-leak --port 8811``
 """
@@ -22,11 +26,14 @@ from __future__ import annotations
 import argparse
 import asyncio
 import threading
+import time
 
 import numpy as np
 
-FAULTS = ("cls", "pad-leak", "race", "trunc-32", "no-norm", "leak", "decay")
+FAULTS = ("cls", "pad-leak", "race", "trunc-32", "no-norm", "leak", "decay", "hoard", "warmup")
 DECAY_AFTER = 300
+WARMUP_REQUESTS = 600
+HOARD_IDLE_S = 1.0
 
 
 def create_app(model_id: str, faults: set[str], device: str = "cpu"):
@@ -45,6 +52,18 @@ def create_app(model_id: str, faults: set[str], device: str = "cpu"):
     shared: dict[str, np.ndarray] = {}
     retained: list[bytearray] = []  # the `leak` fault's never-freed allocations
     served = [0]
+    hoarded: list[bytearray] = []  # the `hoard` fault's allocations, released when idle
+    last_request = [time.monotonic()]
+
+    if "hoard" in faults:
+
+        def trimmer():
+            while True:
+                time.sleep(HOARD_IDLE_S / 4)
+                if hoarded and time.monotonic() - last_request[0] > HOARD_IDLE_S:
+                    hoarded.clear()
+
+        threading.Thread(target=trimmer, daemon=True).start()
 
     def encode(texts: list[str], normalize: bool) -> np.ndarray:
         with lock, torch.no_grad():
@@ -76,8 +95,11 @@ def create_app(model_id: str, faults: set[str], device: str = "cpu"):
             await asyncio.sleep(0.002)  # yield: another request may overwrite the buffer here
             vecs = shared["out"]
         served[0] += 1
-        if "leak" in faults:
+        last_request[0] = time.monotonic()
+        if "leak" in faults or ("warmup" in faults and served[0] <= WARMUP_REQUESTS):
             retained.append(bytearray(range(256)) * 1024)  # 256 KiB, non-zero so the pages are committed
+        if "hoard" in faults:
+            hoarded.append(bytearray(range(256)) * 1024)
         if "decay" in faults and served[0] > DECAY_AFTER:
             vecs = np.zeros_like(vecs)
         return vecs

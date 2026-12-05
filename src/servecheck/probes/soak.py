@@ -85,19 +85,33 @@ def gpu_memory() -> float | None:
 # --- the probe ------------------------------------------------------------------------------------
 
 
-def _growth(samples: list[tuple[int, float]], warmup_requests: int) -> dict:
-    """Least-squares slope of memory against requests served, after warm-up."""
-    pts = [(r, m) for r, m in samples if r >= warmup_requests and m is not None]
-    if len(pts) < 5:
-        return {"samples_after_warmup": len(pts), "bytes_per_1k_requests": None}
-    r, m = np.array(pts, dtype=np.float64).T
+def _slope(r: np.ndarray, m: np.ndarray) -> tuple[float, float, np.ndarray]:
+    """Least-squares slope, its t-statistic and the residuals."""
     slope, intercept = np.polyfit(r, m, 1)
     resid = m - (slope * r + intercept)
     # t-statistic of the slope: how many standard errors it is away from zero. It grows with the
     # number of samples, so a long run separates a real trend from allocator noise.
     sxx = float(((r - r.mean()) ** 2).sum())
     se = float(np.sqrt((resid**2).sum() / max(len(r) - 2, 1) / sxx)) if sxx else float("inf")
+    return float(slope), (float(slope / se) if se and np.isfinite(se) else 0.0), resid
+
+
+def _growth(samples: list[tuple[int, float]], warmup_requests: int, idle: list[float] | None = None) -> dict:
+    """Memory against requests served, after warm-up: the overall slope, the slope over the last
+    half of the run (warm-up creep flattens out there, a leak does not) and, if the memory was
+    sampled again after the load stopped, how much of the growth was kept (an allocator that trims
+    when idle gives it back, a leak does not)."""
+    pts = [(r, m) for r, m in samples if r >= warmup_requests and m is not None]
+    if len(pts) < 5:
+        return {"samples_after_warmup": len(pts), "bytes_per_1k_requests": None}
+    r, m = np.array(pts, dtype=np.float64).T
+    slope, t, resid = _slope(r, m)
     fitted_growth = float(slope * (r[-1] - r[0]))
+    late = r >= np.median(r)
+    late_slope, late_t = (None, None)
+    if late.sum() >= 5 and np.ptp(r[late]) > 0:
+        late_slope, late_t, _ = _slope(r[late], m[late])
+    idle_bytes = float(np.median(idle[-3:])) if idle else None
     return {
         "samples_after_warmup": len(pts),
         "start_bytes": float(m[0]),
@@ -106,17 +120,27 @@ def _growth(samples: list[tuple[int, float]], warmup_requests: int) -> dict:
         "bytes_per_1k_requests": float(slope * 1000),
         "fitted_growth_bytes": fitted_growth,
         "fit_residual_std_bytes": float(resid.std()),
-        "slope_t": float(slope / se) if se and np.isfinite(se) else 0.0,
+        "slope_t": t,
+        "late_bytes_per_1k_requests": None if late_slope is None else late_slope * 1000,
+        "late_slope_t": late_t,
+        "idle_bytes": idle_bytes,
+        "retained_bytes": None if idle_bytes is None else idle_bytes - float(m[0]),
     }
 
 
 def leaking(g: dict, min_growth_bytes: float = 32 * 2**20, min_growth_fraction: float = 0.02) -> bool:
-    """A leak suspect: memory rises with requests served, clearly (t > 5) and by a practical amount
-    (over 32 MiB and 2% of where it started), so allocator warm-up creep is not reported."""
+    """A leak suspect needs three things. Memory rises with requests served, clearly (t > 5) and by
+    a practical amount (over 32 MiB and 2% of where it started). It is still rising over the last
+    half of the run (t > 3), so warm-up that has levelled off is not reported. And the growth is
+    still held after the load stops, so an allocator that trims when idle is not reported. The last
+    two checks are skipped when there is not enough data for them."""
     if g.get("bytes_per_1k_requests") is None:
         return False
-    big = g["fitted_growth_bytes"] > max(min_growth_bytes, min_growth_fraction * g["start_bytes"])
-    return g["slope_t"] > 5 and big
+    floor = max(min_growth_bytes, min_growth_fraction * g["start_bytes"])
+    big = g["fitted_growth_bytes"] > floor
+    still_rising = g.get("late_slope_t") is None or g["late_slope_t"] > 3
+    kept = g.get("retained_bytes") is None or g["retained_bytes"] > floor
+    return g["slope_t"] > 5 and big and still_rising and kept
 
 
 async def run(
@@ -131,9 +155,11 @@ async def run(
     sample_every_s: float = 2.0,
     memory: dict | None = None,
     warmup_fraction: float = 0.2,
+    idle_s: float = 60.0,
     seed: int = 0,
 ) -> dict:
-    """`memory` picks the sampler: {"docker": name} | {"pid": pid} | {"gpu": True}, or None."""
+    """`memory` picks the sampler: {"docker": name} | {"pid": pid} | {"gpu": True}, or None.
+    After the load, memory is sampled for `idle_s` more seconds with no requests (0 to skip)."""
     rng = random.Random(seed)
     sample_fns = []
     for kind, arg in (memory or {}).items():
@@ -220,6 +246,17 @@ async def run(
     stop.set()
     await sampler_task
 
+    # Idle: no requests, keep sampling, to see whether the memory comes back.
+    idle: dict[str, list[float]] = {name: [] for name, _ in sample_fns}
+    if sample_fns and idle_s > 0:
+        t_idle = time.perf_counter()
+        while time.perf_counter() - t_idle < idle_s:
+            await asyncio.sleep(min(sample_every_s, idle_s))
+            for name, fn in sample_fns:
+                v = await asyncio.to_thread(fn)
+                if v is not None:
+                    idle[name].append(v)
+
     windows = []
     lat = np.array([x for _, x in sorted(latencies)])
     for w in np.array_split(np.arange(len(lat)), 10):
@@ -232,7 +269,7 @@ async def run(
                 }
             )
     warmup = int(requests * warmup_fraction)
-    growth = {name: _growth(s, warmup) for name, s in mem.items()}
+    growth = {name: _growth(s, warmup, idle.get(name)) for name, s in mem.items()}
     sentinel_failures = sum(len(c["failures"]) for c in sentinel_log)
     leak_suspect = [name for name, g in growth.items() if leaking(g)]
     return {
@@ -244,6 +281,7 @@ async def run(
             "max_batch": max_batch,
             "sentinels": len(sent_texts),
             "memory": list(mem),
+            "idle_s": idle_s,
         },
         "excluded": excluded,
         "elapsed_s": elapsed,
