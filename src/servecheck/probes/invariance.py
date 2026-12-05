@@ -86,6 +86,16 @@ async def run(
 ) -> dict:
     scenarios = scenarios or DEFAULT_SCENARIOS
     rng = random.Random(seed)
+
+    # 0. Texts the server refuses on their own with a 4xx (e.g. longer than its max length) cannot be
+    # compared with anything, and they would fail every batch they land in: leave them out and say so.
+    screen = await client.embed_many([[t] for t in pool], concurrency=1)
+    excluded = [
+        {"text_preview": t[:120], "error": f"HTTP {x.status}: {x.error}"[:300]}
+        for t, x in zip(pool, screen, strict=True)
+        if 400 <= x.status < 500
+    ]
+    pool = [t for t, x in zip(pool, screen, strict=True) if not 400 <= x.status < 500]
     n = len(pool)
 
     # 1. Baseline, one text per request, sequential.
@@ -197,7 +207,12 @@ async def run(
     return {
         "probe": "invariance",
         "server": {"url": client.base_url, "api": client.api, "model": client.model},
-        "pool": {"size": n, "min_chars": min(map(len, pool)), "max_chars": max(map(len, pool))},
+        "pool": {
+            "size": n,
+            "min_chars": min(map(len, pool)),
+            "max_chars": max(map(len, pool)),
+            "excluded": excluded,
+        },
         "noise_floor": noise,
         "drift_tolerance": tol,
         "verdict": "FAIL"

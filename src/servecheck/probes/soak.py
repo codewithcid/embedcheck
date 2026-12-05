@@ -144,6 +144,16 @@ async def run(
         elif kind == "gpu" and arg:
             sample_fns.append(("gpu", gpu_memory))
 
+    # Texts the server refuses on their own with a 4xx (e.g. longer than its max length) would make
+    # every batch they land in fail by design: leave them out of the load and report them.
+    screen = await client.embed_many([[t] for t in texts], concurrency=8)
+    excluded = [
+        {"text_preview": t[:120], "error": f"HTTP {x.status}: {x.error}"[:300]}
+        for t, x in zip(texts, screen, strict=True)
+        if 400 <= x.status < 500
+    ]
+    texts = [t for t, x in zip(texts, screen, strict=True) if not 400 <= x.status < 500]
+
     sent_texts = rng.sample(texts, min(sentinels, len(texts)))
     first = await client.embed_many([[t] for t in sent_texts], concurrency=1)
     if not all(x.ok for x in first):
@@ -235,6 +245,7 @@ async def run(
             "sentinels": len(sent_texts),
             "memory": list(mem),
         },
+        "excluded": excluded,
         "elapsed_s": elapsed,
         "requests_per_s": requests / elapsed if elapsed else None,
         "errors": len(errors),

@@ -45,6 +45,11 @@ def invariance(res: dict) -> str:
         f"invariance  {res['server']['url']}  api={res['server']['api']}  model={res['server']['model']}",
         f"pool={p['size']} texts ({p['min_chars']}-{p['max_chars']} chars)  "
         f"noise floor={res['noise_floor']:.2e}  drift tolerance={res['drift_tolerance']:.2e}",
+        *(
+            [f"excluded {len(p['excluded'])} text(s) the server refuses on their own (4xx)"]
+            if p.get("excluded")
+            else []
+        ),
         f"VERDICT: {res['verdict']}",
         "",
         f"  {'scenario':<22} {'checks':>6} {'drift':>6} {'severe':>6} {'crossed':>7} {'errors':>6} "
@@ -80,6 +85,11 @@ def soak(res: dict) -> str:
         f"soak  {res['server']['url']}  api={res['server']['api']}  model={res['server']['model']}",
         f"{s['requests']} requests, concurrency {s['concurrency']}, batches of 1-{s['max_batch']}, "
         f"{res['elapsed_s']:.0f}s ({res['requests_per_s']:.1f} req/s)",
+        *(
+            [f"excluded {len(res['excluded'])} text(s) the server refuses on their own (4xx)"]
+            if res.get("excluded")
+            else []
+        ),
         f"VERDICT: {res['verdict']}",
         "",
         f"errors: {res['errors']}   sentinel failures: {res['sentinel_failures']} "
