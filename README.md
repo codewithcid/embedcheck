@@ -1,10 +1,10 @@
-# servecheck
+# embedcheck
 
 Check that a model server returns what the model is supposed to return.
 
 An embedding server can answer every request with HTTP 200 and still be wrong: for some scripts
 only, only when a short text shares a batch with a long one, only after hours of load, or only for
-inputs at the edge of its contract. `servecheck` looks for those failures from the outside, over
+inputs at the edge of its contract. `embedcheck` looks for those failures from the outside, over
 HTTP, with any server that speaks the OpenAI `/v1/embeddings`, Ollama `/api/embed` or TEI `/embed`
 API.
 
@@ -42,20 +42,20 @@ Two findings were in libraries rather than servers:
 pip install -e ".[ref,soak]"
 
 # 1. reference vectors (once per model)
-servecheck ref BAAI/bge-m3 --corpus sib200:10 --corpus edge --device cuda --out refs/bge-m3
+embedcheck ref BAAI/bge-m3 --corpus sib200:10 --corpus edge --device cuda --out refs/bge-m3
 
 # 2. the server against the reference (--raw also checks vector norms)
-servecheck parity --ref refs/bge-m3 --url http://localhost:8080 --model bge-m3 --api tei --raw
+embedcheck parity --ref refs/bge-m3 --url http://localhost:8080 --model bge-m3 --api tei --raw
 
 # 3. the server against itself
-servecheck invariance --url http://localhost:8080 --model bge-m3 --api tei --corpus sib200:10
+embedcheck invariance --url http://localhost:8080 --model bge-m3 --api tei --corpus sib200:10
 
 # 4. 20k requests, sampling the container's memory and the GPU's
-servecheck soak --url http://localhost:8080 --model bge-m3 --api tei --corpus sib200:10 \
+embedcheck soak --url http://localhost:8080 --model bge-m3 --api tei --corpus sib200:10 \
     --requests 20000 --docker tei --gpu
 
 # 5. edge-of-contract inputs, only against a server you operate
-servecheck limits --url http://localhost:8080 --model bge-m3 --api tei --docker tei
+embedcheck limits --url http://localhost:8080 --model bge-m3 --api tei --docker tei
 ```
 
 Every command takes `--out FILE` to save the full JSON result.
@@ -80,7 +80,7 @@ Every command takes `--out FILE` to save the full JSON result.
 
 ## Testing the probes
 
-`python -m servecheck.faultserver MODEL --fault pad-leak` starts a server with a known bug. Faults:
+`python -m embedcheck.faultserver MODEL --fault pad-leak` starts a server with a known bug. Faults:
 `cls`, `pad-leak`, `race`, `trunc-32`, `no-norm`, `leak`, `decay`, and two that must *not* be
 reported: `hoard` (memory given back when idle) and `warmup` (growth that levels off). The test
 suite runs each probe against these and against a clean server.

@@ -3,7 +3,7 @@ requires = ["hatchling>=1.24"]
 build-backend = "hatchling.build"
 
 [project]
-name = "servecheck"
+name = "embedcheck"
 version = "0.0.1"
 description = "Check that a model server returns what the model is supposed to return: against a reference, across batch sizes and concurrency, and over time."
 readme = "README.md"
@@ -19,10 +19,10 @@ soak = ["psutil>=5.9"]
 dev = ["pytest>=8", "ruff>=0.6", "fastapi>=0.110", "uvicorn>=0.29", "sentence-transformers>=3.0", "psutil>=5.9", "sentencepiece>=0.2", "protobuf"]
 
 [project.scripts]
-servecheck = "servecheck.cli:main"
+embedcheck = "embedcheck.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/servecheck"]
+packages = ["src/embedcheck"]
 
 [tool.ruff]
 line-length = 110
@@ -33,7 +33,7 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.ruff.lint.per-file-ignores]
 # Non-ASCII test text is written as \u escapes so invisible characters stay reviewable; those lines run long.
-"src/servecheck/corpus.py" = ["E501"]
+"src/embedcheck/corpus.py" = ["E501"]
 "tests/*" = ["E501"]
 
 [tool.pytest.ini_options]

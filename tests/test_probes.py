@@ -12,10 +12,10 @@ import time
 
 import pytest
 
-from servecheck import corpus
-from servecheck.client import EmbedClient
-from servecheck.probes import invariance, parity
-from servecheck.reference import build
+from embedcheck import corpus
+from embedcheck.client import EmbedClient
+from embedcheck.probes import invariance, parity
+from embedcheck.reference import build
 
 MODEL = "sentence-transformers-testing/stsb-bert-tiny-safetensors"  # mean pooling, no Normalize
 NORM_MODEL = "sentence-transformers/all-MiniLM-L6-v2"  # mean pooling + Normalize
@@ -45,7 +45,7 @@ class _Server:
     def __init__(self, model: str, faults: set[str]):
         import uvicorn
 
-        from servecheck.faultserver import create_app
+        from embedcheck.faultserver import create_app
 
         self.port = _free_port()
         cfg = uvicorn.Config(create_app(model, faults), host="127.0.0.1", port=self.port, log_level="error")
@@ -180,7 +180,7 @@ class _ProcServer:
         import urllib.request
 
         self.port = _free_port()
-        cmd = [sys.executable, "-m", "servecheck.faultserver", model, "--port", str(self.port)]
+        cmd = [sys.executable, "-m", "embedcheck.faultserver", model, "--port", str(self.port)]
         for f in sorted(faults):
             cmd += ["--fault", f]
         self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -204,7 +204,7 @@ class _ProcServer:
 
 
 def _soak(faults: set[str], **kw):
-    from servecheck.probes import soak
+    from embedcheck.probes import soak
 
     srv = _ProcServer(faults)
 
@@ -229,7 +229,7 @@ def _soak(faults: set[str], **kw):
 
 def test_soak_clean_server():
     res = _soak(set(), requests=800)
-    assert res["errors"] == 0 and res["sentinel_failures"] == 0
+    assert res["errors"] == 0 and res["sentinel_failures"] == 0, res["first_errors"]
     assert res["verdict"] == "PASS", res["memory_growth"]
 
 
@@ -240,7 +240,7 @@ def test_soak_catches_leak():
     assert g["bytes_per_1k_requests"] > 200 * 2**20
     assert g["late_slope_t"] > 3  # still rising at the end
     assert g["retained_bytes"] > 100 * 2**20  # and not given back when idle
-    assert res["verdict"] == "LEAK?"
+    assert res["verdict"] == "LEAK?", res["first_errors"]
 
 
 def test_soak_does_not_report_memory_given_back_when_idle():
@@ -250,17 +250,18 @@ def test_soak_does_not_report_memory_given_back_when_idle():
     g = res["memory_growth"]["process"]
     assert g["bytes_per_1k_requests"] > 200 * 2**20 and g["slope_t"] > 5
     assert g["retained_bytes"] < 32 * 2**20
-    assert res["verdict"] == "PASS", g
+    assert res["verdict"] == "PASS", (g, res["first_errors"])
 
 
 def test_soak_does_not_report_warmup_that_levels_off():
     # Memory grows for the first 600 requests and then stays put: a cache filling up. The old
-    # check (overall slope only) reported this as a leak.
-    res = _soak({"warmup"}, requests=1000)
+    # check (overall slope only) reported this as a leak. 1400 requests put the end of the growth
+    # well before the middle of the run, where the last-half slope starts.
+    res = _soak({"warmup"}, requests=1400)
     g = res["memory_growth"]["process"]
     assert g["fitted_growth_bytes"] > 32 * 2**20 and g["slope_t"] > 5
     assert g["late_slope_t"] < 3
-    assert res["verdict"] == "PASS", g
+    assert res["verdict"] == "PASS", (g, res["first_errors"])
 
 
 def test_soak_catches_decay_under_sustained_load():
@@ -272,7 +273,7 @@ def test_soak_catches_decay_under_sustained_load():
 
 
 def test_limits_runs_and_keeps_server_alive():
-    from servecheck.probes import limits
+    from embedcheck.probes import limits
 
     srv = _serve(set())
     try:
@@ -294,7 +295,7 @@ def test_limits_runs_and_keeps_server_alive():
 def test_reference_roundtrip_keeps_dotted_names(tmp_path):
     import numpy as np
 
-    from servecheck.reference import Reference
+    from embedcheck.reference import Reference
 
     ref = Reference(["a", "b"], ["x", "y"], np.ones((2, 4), dtype=np.float32), np.array([3, 4]), {"m": 1})
     for given in ("qwen3-emb-0.6b", "qwen3-emb-0.6b.npz", "qwen3-emb-0.6b.json"):

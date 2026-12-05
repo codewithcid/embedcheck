@@ -13,9 +13,9 @@ from collections import defaultdict
 
 import numpy as np
 
-from servecheck.client import EmbedClient
-from servecheck.metrics import health, row_cosine, row_norm, summarize
-from servecheck.reference import Reference
+from embedcheck.client import EmbedClient
+from embedcheck.metrics import health, row_cosine, row_norm, summarize
+from embedcheck.reference import Reference
 
 
 async def run(

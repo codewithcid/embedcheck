@@ -25,8 +25,8 @@ from dataclasses import dataclass
 import httpx
 import numpy as np
 
-from servecheck.client import EmbedClient
-from servecheck.metrics import health, row_cosine
+from embedcheck.client import EmbedClient
+from embedcheck.metrics import health, row_cosine
 
 SENTINEL = "The quick brown fox jumps over the lazy dog."
 

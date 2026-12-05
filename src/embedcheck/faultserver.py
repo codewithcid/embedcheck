@@ -18,7 +18,7 @@ and TEI ``/embed`` APIs. Faults model bugs real servers have had:
 - ``warmup``:    keep 256 KiB per request for the first 600 requests only (a cache filling up and
                  then staying full; not a leak)
 
-Run: ``python -m servecheck.faultserver MODEL --fault pad-leak --port 8811``
+Run: ``python -m embedcheck.faultserver MODEL --fault pad-leak --port 8811``
 """
 
 from __future__ import annotations
@@ -65,9 +65,15 @@ def create_app(model_id: str, faults: set[str], device: str = "cpu"):
 
         threading.Thread(target=trimmer, daemon=True).start()
 
-    def encode(texts: list[str], normalize: bool) -> np.ndarray:
+    def encode(texts: list[str], normalize: bool) -> tuple[np.ndarray, int]:
+        # Everything that touches the tokenizer stays under the lock: a fast tokenizer's
+        # padding/truncation settings are shared state, and two threads using it at once corrupt
+        # each other's batches.
         with lock, torch.no_grad():
             max_len = 32 if "trunc-32" in faults else model.max_seq_length
+            n_tokens = sum(
+                len(x) for x in raw.tokenizer(texts, truncation=True, max_length=max_len)["input_ids"]
+            )
             if faults & {"cls", "pad-leak"}:
                 tok = raw.tokenizer(
                     texts, padding=True, truncation=True, max_length=max_len, return_tensors="pt"
@@ -84,12 +90,12 @@ def create_app(model_id: str, faults: set[str], device: str = "cpu"):
                     raw.max_seq_length = old
             if normalize:
                 vecs = vecs / np.linalg.norm(vecs, axis=1, keepdims=True)
-            return vecs
+            return vecs, n_tokens
 
-    async def run(texts: list[str], normalize: bool | None) -> np.ndarray:
+    async def run(texts: list[str], normalize: bool | None) -> tuple[np.ndarray, int]:
         # None = what the model itself does (OpenAI API); TEI's /embed passes its `normalize` flag.
         normalize = normalizes if normalize is None else normalize
-        vecs = await asyncio.to_thread(encode, texts, normalize and "no-norm" not in faults)
+        vecs, n_tokens = await asyncio.to_thread(encode, texts, normalize and "no-norm" not in faults)
         if "race" in faults:
             shared["out"] = vecs
             await asyncio.sleep(0.002)  # yield: another request may overwrite the buffer here
@@ -102,18 +108,14 @@ def create_app(model_id: str, faults: set[str], device: str = "cpu"):
             hoarded.append(bytearray(range(256)) * 1024)
         if "decay" in faults and served[0] > DECAY_AFTER:
             vecs = np.zeros_like(vecs)
-        return vecs
+        return vecs, n_tokens
 
     app = FastAPI()
 
     @app.post("/v1/embeddings")
     async def openai_embed(body: dict):
         inputs = body["input"] if isinstance(body["input"], list) else [body["input"]]
-        vecs = await run(inputs, None)
-        max_len = 32 if "trunc-32" in faults else model.max_seq_length
-        n_tokens = sum(
-            len(x) for x in model.tokenizer(inputs, truncation=True, max_length=max_len)["input_ids"]
-        )
+        vecs, n_tokens = await run(inputs, None)
         return {
             "object": "list",
             "model": body.get("model", model_id),
@@ -126,7 +128,8 @@ def create_app(model_id: str, faults: set[str], device: str = "cpu"):
     @app.post("/embed")
     async def tei_embed(body: dict):
         inputs = body["inputs"] if isinstance(body["inputs"], list) else [body["inputs"]]
-        return (await run(inputs, body.get("normalize", True))).tolist()
+        vecs, _ = await run(inputs, body.get("normalize", True))
+        return vecs.tolist()
 
     return app
 

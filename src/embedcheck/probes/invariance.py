@@ -22,8 +22,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from servecheck.client import EmbedClient
-from servecheck.metrics import health, row_cosine
+from embedcheck.client import EmbedClient
+from embedcheck.metrics import health, row_cosine
 
 SEVERE = 1e-2  # 1 - cosine above this is a wrong vector, not numerical drift
 
