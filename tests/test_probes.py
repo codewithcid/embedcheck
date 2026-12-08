@@ -107,6 +107,11 @@ def test_clean_server_passes(ref):
         inv = _invariance(srv)
         assert inv["verdict"] in ("PASS", "DRIFT"), inv["scenarios"]
         assert all(s["severe"] == 0 and s["crossed"] == 0 for s in inv["scenarios"])
+        # One text per request on a server that encodes under a lock: the same bits, not just
+        # the same direction.
+        assert inv["baseline_bitwise_stable"]
+        alone = next(s for s in inv["scenarios"] if s["scenario"] == "concurrent-16x1")
+        assert alone["bit_identical"] == alone["checks"] > 0
     finally:
         srv.stop()
 

@@ -11,7 +11,7 @@ API.
 | probe | compares | finds |
 |---|---|---|
 | `parity` | server vs a sentence-transformers fp32 reference, per language | pooling, prompt, truncation, tokenization and normalization bugs |
-| `invariance` | server vs itself: alone, in batches, with duplicates, under concurrency | padding leaks, batch-dependent pooling, shared buffers, crossed responses |
+| `invariance` | server vs itself: alone, in batches, with duplicates, under concurrency; by cosine and bit for bit | padding leaks, batch-dependent pooling, shared buffers, crossed responses, broken batch-invariance modes |
 | `soak` | sustained load: memory, sentinel vectors re-checked at checkpoints, errors, latency | memory leaks, state that degrades under load, error bursts |
 | `limits` | edge-of-contract inputs, each followed by a liveness check | crashes, 5xx for bad input, hangs, memory spikes (run only against servers you operate) |
 
@@ -25,7 +25,7 @@ edge cases.
 |---|---|---|
 | Ollama 0.40 | server-side failures returned as HTTP 400, so clients don't retry them ([ollama#20160](https://github.com/ollama/ollama/pull/20160), fix) | text that isn't NFC-normalized gets different embeddings: Bengali, Punjabi, Devanagari nukta, decomposed accents ([ollama#20191](https://github.com/ollama/ollama/issues/20191)) |
 | TEI 1.10.1 (GPU) | clean; the remaining deviation is TEI's deliberate tanh GeLU | clean |
-| vLLM 0.34 | clean | clean; batch-dependent at about 1e-4 in bf16, exact with `VLLM_BATCH_INVARIANT=1` |
+| vLLM 0.34 | clean | clean; batch-dependent at about 1e-4 in bf16. With `VLLM_BATCH_INVARIANT=1`, up to 7% of vectors still differ from the single-request result by an ulp, from the final normalization ([vllm#72091](https://github.com/vllm-project/vllm/pull/72091), fix) |
 
 Two findings were in libraries rather than servers:
 

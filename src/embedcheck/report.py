@@ -50,15 +50,17 @@ def invariance(res: dict) -> str:
             if p.get("excluded")
             else []
         ),
+        f"baseline repeats bit-identical: {'yes' if res.get('baseline_bitwise_stable') else 'no'}",
         f"VERDICT: {res['verdict']}",
         "",
         f"  {'scenario':<22} {'checks':>6} {'drift':>6} {'severe':>6} {'crossed':>7} {'errors':>6} "
-        f"{'dup':>5} {'max dev':>9}",
+        f"{'dup':>5} {'max dev':>9} {'same bits':>9}",
     ]
     for r in res["scenarios"]:
         lines.append(
             f"  {r['scenario']:<22} {r['checks']:>6} {r['drift']:>6} {r['severe']:>6} {r['crossed']:>7} "
-            f"{r['errors']:>6} {r['dup_mismatch']:>5} {r['max_deviation']:>9.2e}"
+            f"{r['errors']:>6} {r['dup_mismatch']:>5} {r['max_deviation']:>9.2e} "
+            f"{r.get('bit_identical', 0):>4}/{r['checks']:<4}"
         )
     if res["baseline_unhealthy"]:
         lines.append(f"\nbaseline vectors with problems: {len(res['baseline_unhealthy'])}")

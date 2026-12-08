@@ -121,6 +121,8 @@ async def run(
         if repeats > 1
         else 0.0
     )
+    # Cosine hides differences of an ulp or so; servers that promise batch invariance are judged on bits.
+    baseline_bitwise_stable = all(np.array_equal(baseline, run_) for run_ in base_runs[1:])
     unhealthy = [{"text": i, "problems": health(baseline[i])} for i in range(n) if health(baseline[i])]
     tol = max(drift_tol, 10 * noise)
 
@@ -140,6 +142,7 @@ async def run(
             "errors": 0,
             "unhealthy": 0,
             "dup_mismatch": 0,
+            "bit_identical": 0,
         }
         for b, resp in zip(batches, resps, strict=True):
             if not resp.ok:
@@ -162,6 +165,7 @@ async def run(
                         }
                     )
                     continue
+                counts["bit_identical"] += bool(np.array_equal(v, baseline[i]))
                 d = 1 - float(c)
                 devs.append(d)
                 if d > tol:
@@ -215,6 +219,7 @@ async def run(
         },
         "noise_floor": noise,
         "drift_tolerance": tol,
+        "baseline_bitwise_stable": baseline_bitwise_stable,
         "verdict": "FAIL"
         if severe_total or unhealthy
         else ("DRIFT" if any(r["drift"] for r in results) else "PASS"),
